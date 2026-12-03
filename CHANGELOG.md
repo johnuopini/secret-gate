@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.4.0 — Approval Window Lengths
+
+### Changed
+
+- **Pick the window length.** The Telegram message now offers one button per window length, **8h**, **1 day** and **1 week**, on a row below **Approve** and **Deny**. Each approves the request and opens a window of that length.
+- **`SESSION_TTL`** takes a comma separated list of lengths, at most 4, and defaults to `8h,24h,168h`. A single value such as `8h` still gives one **Approve for 8h** button, and `0` still turns windows off.
+- The window report in Telegram, the command line client and the MCP server show the day a window closes, not only the time.
+- A window button from before this version answers "Unknown action". Restarting the server ends pending requests anyway.
+
 ## v0.3.1 — Silent Approval Window
 
 ### Changed
