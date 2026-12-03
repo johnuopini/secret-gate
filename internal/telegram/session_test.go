@@ -68,23 +68,66 @@ func testRequest() *models.ApprovalRequest {
 	}
 }
 
+// buttonRows returns the text of each button, row by row.
+func buttonRows(t *testing.T, call sentCall) [][]string {
+	t.Helper()
+
+	markup, ok := call.Body["reply_markup"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	var rows [][]string
+	for _, row := range markup["inline_keyboard"].([]any) {
+		var texts []string
+		for _, button := range row.([]any) {
+			texts = append(texts, button.(map[string]any)["text"].(string))
+		}
+		rows = append(rows, texts)
+	}
+	return rows
+}
+
 func TestSendApprovalRequest_OffersTheWindowOnlyWhenTheRequestAllowsIt(t *testing.T) {
 	t.Run("offered", func(t *testing.T) {
 		c, calls := recordingAPI(t)
 		req := testRequest()
-		req.SessionTTL = 8 * time.Hour
+		req.SessionTTLs = []time.Duration{8 * time.Hour, 24 * time.Hour, 168 * time.Hour}
 
 		if _, err := c.SendApprovalRequest(req, ""); err != nil {
 			t.Fatalf("SendApprovalRequest: %v", err)
 		}
 
 		got := buttonData(t, (*calls)[0])
-		want := []string{"approve:" + req.ID, "deny:" + req.ID, "session:" + req.ID}
+		want := []string{"approve:" + req.ID, "deny:" + req.ID, "session:" + req.ID + ":0", "session:" + req.ID + ":1", "session:" + req.ID + ":2"}
 		if strings.Join(got, ",") != strings.Join(want, ",") {
 			t.Errorf("buttons = %v, want %v", got, want)
 		}
-		if !strings.Contains((*calls)[0].Body["reply_markup"].(map[string]any)["inline_keyboard"].([]any)[1].([]any)[0].(map[string]any)["text"].(string), "8h") {
-			t.Error("the window button does not say how long the window lasts")
+		rows := buttonRows(t, (*calls)[0])
+		if len(rows) != 2 || strings.Join(rows[1], ",") != "🕗 8h,🕗 1 day,🕗 1 week" {
+			t.Errorf("button rows = %q, want the window lengths on a row of their own", rows)
+		}
+		text := (*calls)[0].Body["text"].(string)
+		if !strings.Contains(text, "<b>Approve for 8h, 1 day or 1 week:</b>") {
+			t.Errorf("message does not name the window lengths:\n%s", text)
+		}
+	})
+
+	t.Run("one length offered", func(t *testing.T) {
+		c, calls := recordingAPI(t)
+		req := testRequest()
+		req.SessionTTLs = []time.Duration{8 * time.Hour}
+
+		if _, err := c.SendApprovalRequest(req, ""); err != nil {
+			t.Fatalf("SendApprovalRequest: %v", err)
+		}
+
+		got := buttonData(t, (*calls)[0])
+		want := []string{"approve:" + req.ID, "deny:" + req.ID, "session:" + req.ID + ":0"}
+		if strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Errorf("buttons = %v, want %v", got, want)
+		}
+		if rows := buttonRows(t, (*calls)[0]); len(rows) != 2 || strings.Join(rows[1], ",") != "🕗 Approve for 8h" {
+			t.Errorf("button rows = %q, want one button saying how long the window lasts", rows)
 		}
 	})
 
@@ -534,7 +577,7 @@ func TestSendSessionEnded_SaysWhoEndedIt(t *testing.T) {
 func TestButtonData_FitsTelegramsLimit(t *testing.T) {
 	c, calls := recordingAPI(t)
 	req := testRequest()
-	req.SessionTTL = 8 * time.Hour
+	req.SessionTTLs = []time.Duration{time.Hour, 8 * time.Hour, 24 * time.Hour, 168 * time.Hour}
 	req.SessionID = "fedcba9876543210fedcba9876543210"
 	req.SessionExpiresAt = time.Now().Add(8 * time.Hour)
 
@@ -557,10 +600,31 @@ func TestWindowLabel(t *testing.T) {
 		30 * time.Minute: "30m",
 		90 * time.Minute: "1h30m",
 		45 * time.Second: "45s",
+		24 * time.Hour:   "1 day",
+		48 * time.Hour:   "2 days",
+		36 * time.Hour:   "36h",
+		168 * time.Hour:  "1 week",
+		336 * time.Hour:  "2 weeks",
 	}
 	for ttl, want := range cases {
 		if got := windowLabel(ttl); got != want {
 			t.Errorf("windowLabel(%s) = %q, want %q", ttl, got, want)
 		}
+	}
+}
+
+func TestWindowReport_ShowsTheDayTheWindowCloses(t *testing.T) {
+	// A window can last a week, so the time alone does not say when it ends.
+	c, calls := recordingAPI(t)
+	report := testReport(0)
+	report.ExpiresAt = time.Date(2026, time.December, 10, 9, 30, 0, 0, time.UTC)
+
+	if err := c.UpdateWindowReport(77, report); err != nil {
+		t.Fatalf("UpdateWindowReport: %v", err)
+	}
+
+	text := (*calls)[0].Body["text"].(string)
+	if !strings.Contains(text, "open until Thu 10 Dec 09:30 UTC.") {
+		t.Errorf("report does not show the day the window closes:\n%s", text)
 	}
 }

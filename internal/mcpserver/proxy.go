@@ -382,6 +382,6 @@ func (p *httpProxyClient) keepWindow(grant sessionGrant) string {
 	if err := p.dc.SetSession(p.serverURL, grant.Token, expiresAt); err != nil {
 		return "Warning: the approver opened an approval window but it could not be kept: " + err.Error()
 	}
-	return "The approver opened an approval window until " + expiresAt.Local().Format("15:04 MST") +
+	return "The approver opened an approval window until " + expiresAt.Local().Format("Mon 2 Jan 15:04 MST") +
 		": further requests from this machine are released without a new approval, and each one is reported to the approver."
 }

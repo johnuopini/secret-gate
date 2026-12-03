@@ -1,21 +1,25 @@
 package config
 
 import (
+	"slices"
 	"testing"
 	"time"
 )
 
-func TestLoad_SessionTTL(t *testing.T) {
+func TestLoad_SessionTTLs(t *testing.T) {
 	cases := []struct {
 		name string
 		env  string
 		set  bool
-		want time.Duration
+		want []time.Duration
 	}{
-		{name: "defaults to eight hours", want: 8 * time.Hour},
-		{name: "reads a duration", env: "30m", set: true, want: 30 * time.Minute},
-		{name: "zero turns the window off", env: "0", set: true, want: 0},
-		{name: "a negative value turns the window off", env: "-1h", set: true, want: 0},
+		{name: "defaults to eight hours, a day and a week", want: []time.Duration{8 * time.Hour, 24 * time.Hour, 168 * time.Hour}},
+		{name: "reads one duration", env: "30m", set: true, want: []time.Duration{30 * time.Minute}},
+		{name: "reads a list", env: "8h,24h", set: true, want: []time.Duration{8 * time.Hour, 24 * time.Hour}},
+		{name: "ignores spaces around entries", env: " 8h , 24h ", set: true, want: []time.Duration{8 * time.Hour, 24 * time.Hour}},
+		{name: "lists the lengths shortest first", env: "168h,8h", set: true, want: []time.Duration{8 * time.Hour, 168 * time.Hour}},
+		{name: "zero turns the window off", env: "0", set: true, want: nil},
+		{name: "a negative value turns the window off", env: "-1h", set: true, want: nil},
 	}
 
 	for _, tc := range cases {
@@ -28,19 +32,34 @@ func TestLoad_SessionTTL(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Load: %v", err)
 			}
-			if cfg.SessionTTL != tc.want {
-				t.Errorf("SessionTTL = %s, want %s", cfg.SessionTTL, tc.want)
+			if !slices.Equal(cfg.SessionTTLs, tc.want) {
+				t.Errorf("SessionTTLs = %v, want %v", cfg.SessionTTLs, tc.want)
 			}
 		})
 	}
 }
 
-func TestLoad_RejectsAnUnreadableSessionTTL(t *testing.T) {
-	// Falling back to the default here would open an 8h window for someone
-	// who tried to switch it off with a value like "off".
-	t.Setenv("SESSION_TTL", "off")
+func TestLoad_RejectsAnUnusableSessionTTL(t *testing.T) {
+	// Falling back to the default here would open a window for someone who
+	// tried to switch it off with a value like "off", or offer lengths they
+	// did not ask for.
+	cases := map[string]string{
+		"not a duration":           "off",
+		"one entry unreadable":     "8h,1d",
+		"an empty entry":           "8h,,24h",
+		"zero inside a list":       "0,8h",
+		"a negative inside a list": "8h,-1h",
+		"a length twice":           "8h,8h",
+		"more than fit on a row":   "1h,2h,4h,8h,24h",
+	}
 
-	if _, err := Load(); err == nil {
-		t.Fatal("Load accepted SESSION_TTL=off")
+	for name, value := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("SESSION_TTL", value)
+
+			if _, err := Load(); err == nil {
+				t.Fatalf("Load accepted SESSION_TTL=%q", value)
+			}
+		})
 	}
 }

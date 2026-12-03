@@ -55,7 +55,7 @@ func Start(t *testing.T, items []Item, options ...func(*config.Config)) *Gate {
 
 	cfg := &config.Config{
 		RequestTTL:     15 * time.Minute,
-		SessionTTL:     8 * time.Hour,
+		SessionTTLs:    []time.Duration{8 * time.Hour, 24 * time.Hour, 168 * time.Hour},
 		WebhookBaseURL: srv.URL,
 	}
 	for _, option := range options {
@@ -77,8 +77,10 @@ func (g *Gate) Tap(data string) string {
 		From: telegram.User{Username: Approver},
 		Data: data,
 	}
-	// Telegram sends the message a button sits on along with the tap.
-	if _, requestID, ok := strings.Cut(data, ":"); ok {
+	// Telegram sends the message a button sits on along with the tap. A window
+	// button names the length picked after the request ID.
+	if _, rest, ok := strings.Cut(data, ":"); ok {
+		requestID, _, _ := strings.Cut(rest, ":")
 		if messageID := g.Notifier.PromptMessage(requestID); messageID != 0 {
 			callback.Message = &telegram.Message{MessageID: messageID}
 		}
@@ -89,11 +91,17 @@ func (g *Gate) Tap(data string) string {
 
 // TapEveryPrompt makes the approver press button ("approve", "deny" or
 // "session") on every approval prompt the moment it is shown, for clients that
-// block until they have their answer.
+// block until they have their answer. "session" picks the shortest window.
 func (g *Gate) TapEveryPrompt(button string) {
 	g.Notifier.mu.Lock()
 	defer g.Notifier.mu.Unlock()
-	g.Notifier.onPrompt = func(requestID string) { g.Tap(button + ":" + requestID) }
+	g.Notifier.onPrompt = func(requestID string) {
+		data := button + ":" + requestID
+		if button == "session" {
+			data += ":0"
+		}
+		g.Tap(data)
+	}
 }
 
 // WindowReport is one rewrite of an approval window's report, as the approver

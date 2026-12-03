@@ -140,14 +140,15 @@ func (c *Client) SendApprovalRequest(req *models.ApprovalRequest, webhookBaseURL
 		},
 	}
 
-	if req.SessionTTL > 0 {
-		label := windowLabel(req.SessionTTL)
+	if len(req.SessionTTLs) > 0 {
+		labels := make([]string, len(req.SessionTTLs))
+		for i, ttl := range req.SessionTTLs {
+			labels[i] = windowLabel(ttl)
+		}
 		text += fmt.Sprintf(
-			"\n\n<b>Approve for %s:</b> later requests from %s are released without asking and listed in this message.",
-			label, code(req.RequesterMachine))
-		keyboard.InlineKeyboard = append(keyboard.InlineKeyboard, []InlineKeyboardButton{
-			{Text: "🕗 Approve for " + label, CallbackData: fmt.Sprintf("session:%s", req.ID)},
-		})
+			"\n\n<b>Approve for %s:</b> later requests from %s are released without asking until then and listed in this message.",
+			joinOr(labels), code(req.RequesterMachine))
+		keyboard.InlineKeyboard = append(keyboard.InlineKeyboard, windowButtons(req.ID, labels))
 	}
 
 	return c.sendMessage(SendMessageRequest{
@@ -236,7 +237,7 @@ func windowReportText(r *models.WindowReport) (string, error) {
 func windowHeader(r *models.WindowReport, listSecrets bool) string {
 	window := fmt.Sprintf(
 		"<b>Approval window:</b> open until %s. Requests from %s are released without asking and listed in this message.",
-		r.ExpiresAt.Format("15:04:05 MST"), code(r.Machine))
+		r.ExpiresAt.Format("Mon 2 Jan 15:04 MST"), code(r.Machine))
 
 	if r.Opened == nil {
 		return fmt.Sprintf("🔓 <b>Approval Window</b>\n\n<b>Machine:</b> %s\n\n%s", code(r.Machine), window)
@@ -608,8 +609,41 @@ func endSessionKeyboard(sessionID string) *InlineKeyboardMarkup {
 	}
 }
 
-// windowLabel renders a window length the short way: 8h, 30m, 1h30m.
+// windowButtons is the row of buttons that approve with a window, one per
+// length. Each names the request and the length's index among those offered.
+// A single button says what it does; several share the line above them.
+func windowButtons(requestID string, labels []string) []InlineKeyboardButton {
+	row := make([]InlineKeyboardButton, len(labels))
+	for i, label := range labels {
+		text := "🕗 " + label
+		if len(labels) == 1 {
+			text = "🕗 Approve for " + label
+		}
+		row[i] = InlineKeyboardButton{Text: text, CallbackData: fmt.Sprintf("session:%s:%d", requestID, i)}
+	}
+	return row
+}
+
+// joinOr lists labels the way a sentence does: "8h", "8h or 1 day",
+// "8h, 1 day or 1 week".
+func joinOr(labels []string) string {
+	if len(labels) < 2 {
+		return strings.Join(labels, "")
+	}
+	return strings.Join(labels[:len(labels)-1], ", ") + " or " + labels[len(labels)-1]
+}
+
+// windowLabel renders a window length the short way: 8h, 30m, 1h30m, and whole
+// days or weeks as 1 day, 2 days, 1 week.
 func windowLabel(ttl time.Duration) string {
+	const day, week = 24 * time.Hour, 7 * 24 * time.Hour
+	switch {
+	case ttl >= week && ttl%week == 0:
+		return plural(int(ttl/week), "week")
+	case ttl >= day && ttl%day == 0:
+		return plural(int(ttl/day), "day")
+	}
+
 	label := ttl.Round(time.Second).String()
 	if strings.HasSuffix(label, "m0s") {
 		label = strings.TrimSuffix(label, "0s")
@@ -618,6 +652,14 @@ func windowLabel(ttl time.Duration) string {
 		label = strings.TrimSuffix(label, "0m")
 	}
 	return label
+}
+
+// plural renders a count of unit: 1 day, 2 days.
+func plural(n int, unit string) string {
+	if n == 1 {
+		return "1 " + unit
+	}
+	return fmt.Sprintf("%d %ss", n, unit)
 }
 
 func (c *Client) editMessage(messageID int, text string, keyboard *InlineKeyboardMarkup) error {
