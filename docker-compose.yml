@@ -12,4 +12,5 @@ services:
       WEBHOOK_BASE_URL: "${WEBHOOK_BASE_URL}"
       REQUEST_TTL: "${REQUEST_TTL:-15m}"
       CLEANUP_INTERVAL: "${CLEANUP_INTERVAL:-5m}"
+      SESSION_TTL: "${SESSION_TTL:-}"
     restart: unless-stopped

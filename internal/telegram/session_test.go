@@ -613,6 +613,26 @@ func TestWindowLabel(t *testing.T) {
 	}
 }
 
+func TestWindowReport_ShowsTheDayOfEachRelease(t *testing.T) {
+	// In a window that lasts a week, the time alone does not say which day a
+	// secret was released.
+	c, calls := recordingAPI(t)
+	monday, thursday := release("db", "", "deploy"), release("db", "", "deploy")
+	monday.RequestedAt = time.Date(2026, time.December, 7, 9, 12, 0, 0, time.UTC)
+	thursday.RequestedAt = time.Date(2026, time.December, 10, 9, 12, 0, 0, time.UTC)
+
+	if err := c.UpdateWindowReport(77, testReport(2, monday, thursday)); err != nil {
+		t.Fatalf("UpdateWindowReport: %v", err)
+	}
+
+	text := (*calls)[0].Body["text"].(string)
+	for _, day := range []string{"7 Dec 09:12:00", "10 Dec 09:12:00"} {
+		if !strings.Contains(text, day) {
+			t.Errorf("report does not show the release of %s:\n%s", day, text)
+		}
+	}
+}
+
 func TestWindowReport_ShowsTheDayTheWindowCloses(t *testing.T) {
 	// A window can last a week, so the time alone does not say when it ends.
 	c, calls := recordingAPI(t)

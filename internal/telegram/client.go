@@ -146,7 +146,7 @@ func (c *Client) SendApprovalRequest(req *models.ApprovalRequest, webhookBaseURL
 			labels[i] = windowLabel(ttl)
 		}
 		text += fmt.Sprintf(
-			"\n\n<b>Approve for %s:</b> later requests from %s are released without asking until then and listed in this message.",
+			"\n\n<b>Approve for %s:</b> later requests from %s are released without asking and listed in this message.",
 			joinOr(labels), code(req.RequesterMachine))
 		keyboard.InlineKeyboard = append(keyboard.InlineKeyboard, windowButtons(req.ID, labels))
 	}
@@ -295,7 +295,7 @@ func releaseLine(req, opened *models.ApprovalRequest) string {
 		}
 		shown = append(shown, name)
 	}
-	line := req.RequestedAt.Format("15:04:05") + " " + strings.Join(shown, ", ")
+	line := req.RequestedAt.Format("2 Jan 15:04:05") + " " + strings.Join(shown, ", ")
 
 	host := requesterHost(req.RequesterIP)
 	if opened == nil || host != requesterHost(opened.RequesterIP) {
