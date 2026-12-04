@@ -3,7 +3,9 @@ package handlers_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -36,7 +38,7 @@ func openWindow(t *testing.T, gate *gatetest.Gate) string {
 	t.Helper()
 
 	_, reply := askFromWindowClient(t, gate, "devvm", "llm-proxy", "")
-	gate.Tap("session:" + onlyPromptID(t, gate))
+	gate.Tap("session:" + onlyPromptID(t, gate) + ":0")
 
 	code, secret := retrieve(t, gate, reply.Token)
 	if code != http.StatusOK || secret.Session == nil {
@@ -48,11 +50,11 @@ func openWindow(t *testing.T, gate *gatetest.Gate) string {
 func TestRequest_OffersAWindowOnlyToAClientThatCanHoldOne(t *testing.T) {
 	cases := map[string]struct {
 		payload handlers.BatchRequestPayload
-		want    time.Duration
+		want    []time.Duration
 	}{
-		"client holds windows":      {handlers.BatchRequestPayload{SecretName: "db", Machine: "devvm", Session: true}, 8 * time.Hour},
-		"client does not say so":    {handlers.BatchRequestPayload{SecretName: "db", Machine: "devvm"}, 0},
-		"client without a hostname": {handlers.BatchRequestPayload{SecretName: "db", Session: true}, 0},
+		"client holds windows":      {handlers.BatchRequestPayload{SecretName: "db", Machine: "devvm", Session: true}, []time.Duration{8 * time.Hour, 24 * time.Hour, 168 * time.Hour}},
+		"client does not say so":    {handlers.BatchRequestPayload{SecretName: "db", Machine: "devvm"}, nil},
+		"client without a hostname": {handlers.BatchRequestPayload{SecretName: "db", Session: true}, nil},
 	}
 
 	for name, tc := range cases {
@@ -65,20 +67,20 @@ func TestRequest_OffersAWindowOnlyToAClientThatCanHoldOne(t *testing.T) {
 			if len(prompts) != 1 {
 				t.Fatalf("approver was asked %d times, want 1", len(prompts))
 			}
-			if prompts[0].SessionTTL != tc.want {
-				t.Errorf("window on offer = %v, want %v", prompts[0].SessionTTL, tc.want)
+			if !slices.Equal(prompts[0].SessionTTLs, tc.want) {
+				t.Errorf("windows on offer = %v, want %v", prompts[0].SessionTTLs, tc.want)
 			}
 		})
 	}
 }
 
 func TestRequest_WindowsSwitchedOff_OffersNone(t *testing.T) {
-	gate := gatetest.Start(t, vault, func(cfg *config.Config) { cfg.SessionTTL = 0 })
+	gate := gatetest.Start(t, vault, func(cfg *config.Config) { cfg.SessionTTLs = nil })
 
 	askFromWindowClient(t, gate, "devvm", "db", "")
 
-	if got := gate.Notifier.Prompts()[0].SessionTTL; got != 0 {
-		t.Errorf("window on offer = %v, want none", got)
+	if got := gate.Notifier.Prompts()[0].SessionTTLs; len(got) != 0 {
+		t.Errorf("windows on offer = %v, want none", got)
 	}
 }
 
@@ -86,7 +88,7 @@ func TestWindowTap_HandsTheClientAWindowToken(t *testing.T) {
 	gate := gatetest.Start(t, vault)
 	_, reply := askFromWindowClient(t, gate, "devvm", "llm-proxy", "")
 
-	answer := gate.Tap("session:" + onlyPromptID(t, gate))
+	answer := gate.Tap("session:" + onlyPromptID(t, gate) + ":0")
 
 	if answer != "Approved, window open" {
 		t.Errorf("answer = %q, want Approved, window open", answer)
@@ -114,6 +116,59 @@ func TestWindowTap_HandsTheClientAWindowToken(t *testing.T) {
 	}
 }
 
+func TestWindowTap_OpensAWindowOfTheLengthPicked(t *testing.T) {
+	for choice, want := range []time.Duration{8 * time.Hour, 24 * time.Hour, 168 * time.Hour} {
+		t.Run(want.String(), func(t *testing.T) {
+			gate := gatetest.Start(t, vault)
+			_, reply := askFromWindowClient(t, gate, "devvm", "llm-proxy", "")
+
+			answer := gate.Tap(fmt.Sprintf("session:%s:%d", onlyPromptID(t, gate), choice))
+
+			if answer != "Approved, window open" {
+				t.Fatalf("answer = %q, want Approved, window open", answer)
+			}
+			_, secret := retrieve(t, gate, reply.Token)
+			if secret.Session == nil {
+				t.Fatal("secret reply carries no window")
+			}
+			expires, err := time.Parse(time.RFC3339, secret.Session.ExpiresAt)
+			if err != nil {
+				t.Fatalf("window expiry %q is not RFC 3339: %v", secret.Session.ExpiresAt, err)
+			}
+			if left := time.Until(expires); left < want-time.Minute || left > want {
+				t.Errorf("window closes in %v, want %v", left, want)
+			}
+			if approved := gate.Notifier.Approved(); len(approved) != 1 || time.Until(approved[0].SessionExpiresAt) < want-time.Minute {
+				t.Errorf("approver was not shown a window of %v: %+v", want, approved)
+			}
+		})
+	}
+}
+
+func TestWindowTap_WithALengthNotOnOffer_OpensNothing(t *testing.T) {
+	for name, suffix := range map[string]string{
+		"past the last length": ":3",
+		"negative":             ":-1",
+		"not a number":         ":week",
+		"no length":            "",
+		"empty length":         ":",
+	} {
+		t.Run(name, func(t *testing.T) {
+			gate := gatetest.Start(t, vault)
+			_, reply := askFromWindowClient(t, gate, "devvm", "llm-proxy", "")
+
+			answer := gate.Tap("session:" + onlyPromptID(t, gate) + suffix)
+
+			if answer != "Unknown action" {
+				t.Errorf("answer = %q, want Unknown action", answer)
+			}
+			if got := statusOf(t, gate, reply.Token); got != "pending" {
+				t.Errorf("status = %q, want pending", got)
+			}
+		})
+	}
+}
+
 func TestWindowTap_BatchRequest_AlsoHandsOutTheToken(t *testing.T) {
 	gate := gatetest.Start(t, vault)
 	_, reply := ask(t, gate, handlers.BatchRequestPayload{
@@ -122,7 +177,7 @@ func TestWindowTap_BatchRequest_AlsoHandsOutTheToken(t *testing.T) {
 		Session: true,
 	})
 
-	gate.Tap("session:" + onlyPromptID(t, gate))
+	gate.Tap("session:" + onlyPromptID(t, gate) + ":0")
 
 	code, secret := retrieve(t, gate, reply.Token)
 	if code != http.StatusOK || secret.Secrets["llm-proxy"]["password"] != "s3cret" {
@@ -138,7 +193,7 @@ func TestWindowTap_WhenTheApproverCannotBeShownTheEndButton_ApprovesOnlyThatRequ
 	_, reply := askFromWindowClient(t, gate, "devvm", "llm-proxy", "")
 	gate.Notifier.FailEdits()
 
-	answer := gate.Tap("session:" + onlyPromptID(t, gate))
+	answer := gate.Tap("session:" + onlyPromptID(t, gate) + ":0")
 
 	if answer != "Approved this request only. No window: this message could not be updated." {
 		t.Errorf("answer = %q, want one saying no window was opened", answer)
@@ -171,7 +226,7 @@ func TestWindowTap_OnARequestThatOfferedNone_OpensNothing(t *testing.T) {
 	gate := gatetest.Start(t, vault)
 	reply := askFor(t, gate, "llm-proxy")
 
-	answer := gate.Tap("session:" + onlyPromptID(t, gate))
+	answer := gate.Tap("session:" + onlyPromptID(t, gate) + ":0")
 
 	if answer != "Unknown action" {
 		t.Errorf("answer = %q, want Unknown action", answer)
@@ -182,13 +237,13 @@ func TestWindowTap_OnARequestThatOfferedNone_OpensNothing(t *testing.T) {
 }
 
 func TestTap_OnAnExpiredRequest_ApprovesNothing(t *testing.T) {
-	for _, action := range []string{"approve", "session", "deny"} {
+	for action, button := range map[string]string{"approve": "approve:%s", "session": "session:%s:0", "deny": "deny:%s"} {
 		t.Run(action, func(t *testing.T) {
 			gate := gatetest.Start(t, vault, func(cfg *config.Config) { cfg.RequestTTL = time.Millisecond })
 			_, reply := askFromWindowClient(t, gate, "devvm", "llm-proxy", "")
 			time.Sleep(10 * time.Millisecond)
 
-			answer := gate.Tap(action + ":" + onlyPromptID(t, gate))
+			answer := gate.Tap(fmt.Sprintf(button, onlyPromptID(t, gate)))
 
 			if answer != "Request expired" {
 				t.Errorf("answer = %q, want Request expired", answer)
@@ -386,7 +441,7 @@ func TestRequest_WithAWindowTokenThatDoesNotCoverIt_AsksAgain(t *testing.T) {
 }
 
 func TestRequest_AfterTheWindowRanOut_AsksAgain(t *testing.T) {
-	gate := gatetest.Start(t, vault, func(cfg *config.Config) { cfg.SessionTTL = time.Millisecond })
+	gate := gatetest.Start(t, vault, func(cfg *config.Config) { cfg.SessionTTLs = []time.Duration{time.Millisecond} })
 	windowToken := openWindow(t, gate)
 	time.Sleep(10 * time.Millisecond)
 
@@ -470,7 +525,7 @@ func TestEndWindowTap_MakesTheNextRequestAskAgain(t *testing.T) {
 func TestSecret_ThatCannotBeFetched_ClosesTheWindowItsApprovalOpened(t *testing.T) {
 	gate := gatetest.Start(t, vault)
 	_, reply := askFromWindowClient(t, gate, "devvm", "no-such-item", "")
-	gate.Tap("session:" + onlyPromptID(t, gate))
+	gate.Tap("session:" + onlyPromptID(t, gate) + ":0")
 	windowID := gate.Notifier.Approved()[0].SessionID
 
 	code, secret := retrieve(t, gate, reply.Token)
@@ -497,7 +552,7 @@ func TestSecret_ThatCannotBeFetched_KeepsTheMachinesOtherWindowsOpen(t *testing.
 	// there and the approver opens a window with it.
 	_, reply := askFromWindowClient(t, gate, "devvm", "no-such-item", "")
 	prompts := gate.Notifier.Prompts()
-	gate.Tap("session:" + prompts[len(prompts)-1].ID)
+	gate.Tap("session:" + prompts[len(prompts)-1].ID + ":0")
 	if code, _ := retrieve(t, gate, reply.Token); code != http.StatusInternalServerError {
 		t.Fatalf("GET /secret = %d, want 500", code)
 	}

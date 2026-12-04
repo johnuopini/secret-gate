@@ -332,7 +332,7 @@ func main() {
 				fmt.Fprintf(os.Stderr, "Warning: the approver opened an approval window but it could not be kept: %v\n", err)
 			} else {
 				fmt.Fprintf(os.Stderr, "Approval window open until %s: further requests from this machine are released without a new approval, and each one is reported to the approver.\n",
-					until.Local().Format("15:04 MST"))
+					until.Local().Format("Mon 2 Jan 15:04 MST"))
 			}
 		}
 	}

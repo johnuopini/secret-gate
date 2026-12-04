@@ -76,8 +76,8 @@ func TestRequest_WindowApproval_IsKeptInTheDaemon(t *testing.T) {
 	if left := time.Until(window.expiresAt); left < 7*time.Hour+59*time.Minute || left > 8*time.Hour {
 		t.Errorf("window runs for another %s, want just under 8h", left)
 	}
-	if !strings.Contains(result.Message, "approval window") {
-		t.Errorf("message does not say a window is open: %q", result.Message)
+	if !strings.Contains(result.Message, "approval window until "+window.expiresAt.Local().Format("Mon 2 Jan 15:04 MST")) {
+		t.Errorf("message does not say until when the window is open: %q", result.Message)
 	}
 	if strings.Contains(result.Message, window.token) {
 		t.Error("message shows the window token")

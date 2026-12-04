@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -35,7 +36,7 @@ var windowItems = []gatetest.Item{
 func startGate(t *testing.T) *gatetest.Gate {
 	t.Helper()
 	return gatetest.Start(t, windowItems, func(cfg *config.Config) {
-		cfg.SessionTTL = 2 * time.Minute
+		cfg.SessionTTLs = []time.Duration{2 * time.Minute}
 	})
 }
 
@@ -118,8 +119,9 @@ func TestClient_WindowApproval_ReleasesLaterRequestsWithoutATap(t *testing.T) {
 	if first != "deploy-value" || second != "db-value" {
 		t.Fatalf("passwords = %q and %q, want deploy-value and db-value", first, second)
 	}
-	if !strings.Contains(firstLog, "Approval window open until") {
-		t.Errorf("client did not say a window opened:\n%s", firstLog)
+	// A window can last a week, so the client names the day it closes.
+	if !regexp.MustCompile(`Approval window open until [A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2} \d{2}:\d{2} `).MatchString(firstLog) {
+		t.Errorf("client did not say until when a window is open:\n%s", firstLog)
 	}
 	if n := len(gate.Notifier.Prompts()); n != 1 {
 		t.Errorf("approver was asked %d times, want once", n)
@@ -157,8 +159,8 @@ func TestClient_NoCache_AsksForNoWindow(t *testing.T) {
 	if len(prompts) != 1 {
 		t.Fatalf("approver was asked %d times, want once", len(prompts))
 	}
-	if prompts[0].SessionTTL != 0 {
-		t.Errorf("approver was offered a %s window by a client with nothing to hold it", prompts[0].SessionTTL)
+	if len(prompts[0].SessionTTLs) != 0 {
+		t.Errorf("approver was offered %v windows by a client with nothing to hold it", prompts[0].SessionTTLs)
 	}
 }
 

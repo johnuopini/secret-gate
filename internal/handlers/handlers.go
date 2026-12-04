@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -252,8 +253,8 @@ func (h *Handler) HandleRequest(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Offer a window only to a client that can hold one and says who it is.
-	if payload.Session && payload.Machine != "" && h.config.SessionTTL > 0 {
-		req.SessionTTL = h.config.SessionTTL
+	if payload.Session && payload.Machine != "" {
+		req.SessionTTLs = h.config.SessionTTLs
 	}
 
 	// Save to store
@@ -582,7 +583,9 @@ func (h *Handler) closeUncollectedWindow(req *models.ApprovalRequest) {
 }
 
 // HandleCallback acts on a button the approver pressed. The button's data is
-// "<action>:<request ID>", or "endsession:<session ID>".
+// "<action>:<request ID>", "session:<request ID>:<window length>" where the
+// length is an index into the request's SessionTTLs, or
+// "endsession:<session ID>".
 func (h *Handler) HandleCallback(callback *telegram.CallbackQuery) {
 	action, requestID, ok := strings.Cut(callback.Data, ":")
 	if !ok {
@@ -598,6 +601,11 @@ func (h *Handler) HandleCallback(callback *telegram.CallbackQuery) {
 	if action == "endsession" {
 		h.endSession(callback.ID, requestID, approver)
 		return
+	}
+
+	var choice string
+	if action == "session" {
+		requestID, choice, _ = strings.Cut(requestID, ":")
 	}
 
 	req, err := h.store.GetByID(requestID)
@@ -623,11 +631,12 @@ func (h *Handler) HandleCallback(callback *telegram.CallbackQuery) {
 
 	switch action {
 	case "session":
-		if req.SessionTTL <= 0 {
+		ttl, ok := pickWindow(req.SessionTTLs, choice)
+		if !ok {
 			h.notifier.AnswerCallbackQuery(callback.ID, "Unknown action")
 			return
 		}
-		token, sess, err := h.sessions.Create(req.RequesterMachine, req.SessionTTL)
+		token, sess, err := h.sessions.Create(req.RequesterMachine, ttl)
 		if err != nil {
 			h.log.Error("Error opening approval window", logger.F("error", err.Error(), "request_id", req.ID))
 			h.notifier.AnswerCallbackQuery(callback.ID, "Internal error")
@@ -677,6 +686,7 @@ func (h *Handler) HandleCallback(callback *telegram.CallbackQuery) {
 		h.log.Info("Request approved, approval window opened", logger.F(
 			"request_id", req.ID,
 			"session_id", sess.ID,
+			"window", ttl.String(),
 			"machine", req.RequesterMachine,
 			"approver", approver,
 		))
@@ -706,6 +716,16 @@ func (h *Handler) HandleCallback(callback *telegram.CallbackQuery) {
 	default:
 		h.notifier.AnswerCallbackQuery(callback.ID, "Unknown action")
 	}
+}
+
+// pickWindow returns the window length a button names: choice is its index
+// among the lengths the request offered.
+func pickWindow(offered []time.Duration, choice string) (time.Duration, bool) {
+	i, err := strconv.Atoi(choice)
+	if err != nil || i < 0 || i >= len(offered) {
+		return 0, false
+	}
+	return offered[i], true
 }
 
 // showWindow rewrites the message whose button was pressed so that it shows
@@ -943,7 +963,7 @@ func OpenAPISpec() string {
                   },
                   "session": {
                     "type": "boolean",
-                    "description": "Set when the client can hold an approval window. The approver is then also offered to approve for a period (SESSION_TTL), which requires 'machine' to be set."
+                    "description": "Set when the client can hold an approval window. The approver is then also offered to approve for one of the periods set in SESSION_TTL, which requires 'machine' to be set."
                   },
                   "session_token": {
                     "type": "string",

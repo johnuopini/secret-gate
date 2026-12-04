@@ -41,11 +41,11 @@ type ApprovalRequest struct {
 
 	// Approval window. None of it is serialized: the token reaches the client
 	// once, through the secret response.
-	SessionTTL       time.Duration `json:"-"` // window on offer for this request, zero when none
-	SessionToken     string        `json:"-"` // token of the window this request opened, until retrieved
-	SessionID        string        `json:"-"` // window this request opened or was released under
-	SessionExpiresAt time.Time     `json:"-"`
-	SessionReleased  bool          `json:"-"` // approved by an open window, not by a tap on this request
+	SessionTTLs      []time.Duration `json:"-"` // window lengths on offer for this request, none when empty
+	SessionToken     string          `json:"-"` // token of the window this request opened, until retrieved
+	SessionID        string          `json:"-"` // window this request opened or was released under
+	SessionExpiresAt time.Time       `json:"-"`
+	SessionReleased  bool            `json:"-"` // approved by an open window, not by a tap on this request
 }
 
 // WindowReport is what the approver is shown about an approval window: the

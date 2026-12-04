@@ -54,7 +54,7 @@ One tap on your phone. Zero secrets on disk. Zero manual shell approvals. The ag
 
 1. Your AI coding agent detects it needs a credential
 2. The agent searches for the secret in 1Password via the Secret Gate server
-3. The agent requests access — you receive a Telegram notification with **Approve** / **Deny** buttons, plus **Approve for 8h** when the client can hold an [approval window](#approval-window)
+3. The agent requests access — you receive a Telegram notification with **Approve** / **Deny** buttons, plus one button per [approval window](#approval-window) length (**8h**, **1 day**, **1 week**) when the client can hold a window
 4. On approval, the agent retrieves the secret through a one-time-use token
 5. SSH keys are automatically added to ssh-agent with TTL-matched expiry; secrets are cached in memory by the local daemon
 
@@ -121,7 +121,7 @@ Then run the `server` binary with the required environment variables set.
 | `WEBHOOK_BASE_URL` | Yes | — | Public URL where this server is accessible |
 | `PORT` | No | `8080` | HTTP listen port |
 | `REQUEST_TTL` | No | `15m` | How long approval requests remain valid |
-| `SESSION_TTL` | No | `8h` | Length of an [approval window](#approval-window). `0` turns the feature off |
+| `SESSION_TTL` | No | `8h,24h,168h` | [Approval window](#approval-window) lengths the approver can pick from, comma separated, at most 4. `0` turns the feature off |
 | `CLEANUP_INTERVAL` | No | `5m` | Interval for cleaning up expired requests |
 
 ## Client Installation
@@ -258,10 +258,10 @@ secret-gate daemon stop      # Stop the daemon
 
 ## Approval Window
 
-Approving every secret one by one gets tiring during a long working session. When a request comes from a client with a daemon, the Telegram message has a third button, **Approve for 8h**. It approves that request and opens an approval window for the requesting machine:
+Approving every secret one by one gets tiring during a long working session. When a request comes from a client with a daemon, the Telegram message has a second row of buttons, one per window length: **8h**, **1 day** and **1 week** by default. Each approves that request and opens an approval window of that length for the requesting machine:
 
 - Until the window closes, later requests from that machine are released without a new tap, whatever secret they ask for.
-- Releases do not notify you. Each one updates the approval message where you tapped **Approve for 8h**: it counts the releases and lists the latest five, with time, every secret and its vault, reason, and an IP when it differs from the one that opened the window. When large batches would not fit in one message, older releases are left out first. An edited message makes no sound and shows no banner.
+- Releases do not notify you. Each one updates the approval message where you picked the window length: it counts the releases and lists the latest five, with time, every secret and its vault, reason, and an IP when it differs from the one that opened the window. When large batches would not fit in one message, older releases are left out first. An edited message makes no sound and shows no banner.
 - That message keeps the **End approval window** button. Tapping it closes every window of that machine at once; requests already released stay released.
 - If the approval message is gone, for example because you deleted it, the report moves to one new silent message and later releases update that one. If Telegram refuses the update for another reason, such as too many updates at once, the release is refused and the request can be sent again.
 - A plain **Approve** still approves only the one request and opens nothing.
@@ -274,7 +274,7 @@ Approving every secret one by one gets tiring during a long working session. Whe
 - If the secret whose approval opened the window cannot be fetched, that window is closed again and the chat says so. Other windows of the machine stay open.
 - `--no-cache` neither asks for a window nor uses an open one.
 
-The window length is set on the server with `SESSION_TTL` (default `8h`); `SESSION_TTL=0` removes the button.
+The lengths on offer are set on the server with `SESSION_TTL`, a comma separated list of Go durations such as `8h,24h,168h` (the default), at most 4. A single value such as `8h` gives one **Approve for 8h** button; `SESSION_TTL=0` removes the buttons. Pick the length per request: a week long window keeps a machine's token valid for a week.
 
 ## API Reference
 
