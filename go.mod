@@ -2,9 +2,9 @@ module github.com/johnuopini/secret-gate
 
 go 1.26.0
 
-toolchain go1.27.4
+toolchain go1.27.5
 
-require github.com/modelcontextprotocol/go-sdk v1.9.0
+require github.com/modelcontextprotocol/go-sdk v1.9.1
 
 require (
 	github.com/google/jsonschema-go v0.4.3 // indirect
