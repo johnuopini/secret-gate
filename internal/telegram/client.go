@@ -126,7 +126,7 @@ func (c *Client) SendApprovalRequest(req *models.ApprovalRequest, webhookBaseURL
 		describeSecrets(req),
 		code(req.RequesterMachine),
 		code(req.RequesterIP),
-		html.EscapeString(defaultIfEmpty(req.Reason, "Not provided")),
+		html.EscapeString(clipRunes(defaultIfEmpty(req.Reason, "Not provided"), maxApprovalReasonRunes)),
 		req.ExpiresAt.Format("15:04:05 MST"),
 		code(req.ID),
 	)
@@ -568,27 +568,57 @@ func (c *Client) sendMessage(msgReq SendMessageRequest) (int, error) {
 	return msg.MessageID, nil
 }
 
+// Bounds for the approval prompt. Telegram rejects a message longer than
+// 4096 characters, so a large batch or a very long reason must be clipped
+// here instead of failing the request with 503 notify_failed.
+const (
+	maxApprovalSecretNameRunes = 120
+	maxApprovalVaultRunes      = 60
+	maxApprovalFieldsRunes     = 160
+	maxApprovalReasonRunes     = 400
+	maxApprovalListBytes       = 2000
+)
+
+// clipRunes shortens s to at most max runes, marking the cut with an ellipsis.
+func clipRunes(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max]) + "…"
+}
+
 // describeSecrets lists what a request asks for, as the first lines of a message.
+// The list is bounded so the prompt always fits in one Telegram message; any
+// secrets left out are counted at the end.
 func describeSecrets(req *models.ApprovalRequest) string {
 	if len(req.Secrets) <= 1 {
 		return fmt.Sprintf("<b>Secret:</b> %s\n<b>Vault:</b> %s\n",
-			code(req.SecretName), code(req.Vault))
+			code(clipRunes(req.SecretName, maxApprovalSecretNameRunes)),
+			code(clipRunes(req.Vault, maxApprovalVaultRunes)))
 	}
 
 	list := fmt.Sprintf("<b>Secrets (%d items):</b>\n", len(req.Secrets))
-	for _, s := range req.Secrets {
+	for i, s := range req.Secrets {
 		vault := s.Vault
 		if vault == "" {
 			vault = "auto"
 		}
+		name := code(clipRunes(s.SecretName, maxApprovalSecretNameRunes))
+		vault = html.EscapeString(clipRunes(vault, maxApprovalVaultRunes))
+		var line string
 		if len(s.Fields) > 0 {
-			list += fmt.Sprintf("  • %s (vault: %s, fields: %s)\n",
-				code(s.SecretName), html.EscapeString(vault),
-				html.EscapeString(strings.Join(s.Fields, ", ")))
+			line = fmt.Sprintf("  • %s (vault: %s, fields: %s)\n",
+				name, vault,
+				html.EscapeString(clipRunes(strings.Join(s.Fields, ", "), maxApprovalFieldsRunes)))
 		} else {
-			list += fmt.Sprintf("  • %s (vault: %s)\n",
-				code(s.SecretName), html.EscapeString(vault))
+			line = fmt.Sprintf("  • %s (vault: %s)\n", name, vault)
 		}
+		if len(list)+len(line) > maxApprovalListBytes {
+			list += fmt.Sprintf("  … and %d more secrets\n", len(req.Secrets)-i)
+			break
+		}
+		list += line
 	}
 	return list
 }
